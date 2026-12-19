@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wi-Fi Motion Detector</title>
+<style>
+  :root {
+    --bg: #0f1216; --panel: #171b21; --line: #262c35; --text: #e6e9ee; --muted: #8a93a0;
+    --signal: #5aa9e6; --score: #c9a227; --motion: #e5534b; --still: #3fb27f; --truth: #8a93a0;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 24px 20px 40px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0; }
+  .src { font-size: 12px; color: var(--muted); }
+  .src b { color: var(--text); font-weight: 500; }
+  .src.sim b { color: var(--score); }
+  .top { display: grid; grid-template-columns: 280px 1fr; gap: 16px; margin-top: 18px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .status { display: flex; flex-direction: column; justify-content: center; gap: 6px; transition: border-color .2s; }
+  .status .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--muted); display: inline-block; margin-right: 8px; }
+  .status .word { font-size: 30px; font-weight: 650; letter-spacing: -.01em; display: flex; align-items: center; }
+  .status .sub { color: var(--muted); font-size: 13px; }
+  .status.motion { border-color: var(--motion); }
+  .status.motion .dot { background: var(--motion); box-shadow: 0 0 0 6px rgba(229,83,75,.18); }
+  .status.still .dot { background: var(--still); }
+  .bar { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; margin-top: 6px; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--score); }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .stat .k { font-size: 12px; color: var(--muted); }
+  .stat .v { font-size: 22px; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .stat .v small { font-size: 12px; color: var(--muted); margin-left: 3px; }
+  .actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+  button { background: #222831; color: var(--text); border: 1px solid #333b46; border-radius: 7px;
+           padding: 7px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  button:hover { background: #2a313b; }
+  button.primary { background: #2d4a63; border-color: #3c6385; }
+  button.primary:hover { background: #355777; }
+  .charts { margin-top: 16px; }
+  .chart-h { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin: 0 2px 6px; }
+  .legend span { margin-left: 14px; white-space: nowrap; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  canvas { width: 100%; display: block; }
+  .bottom { display: grid; grid-template-columns: 1fr 320px; gap: 16px; margin-top: 16px; }
+  h2 { font-size: 13px; font-weight: 600; margin: 0 0 10px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; justify-content: space-between; padding: 6px 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  li:first-child { border-top: 0; }
+  li .d { color: var(--muted); }
+  .empty { color: var(--muted); }
+  .warn { margin-top: 16px; padding: 12px 16px; border-radius: 10px; background: #3a2f12; border: 1px solid #6b5517; color: #f0d78a; }
+  .warn b { color: #ffe7a3; }
+  .how p { margin: 0 0 8px; color: #c3c9d2; }
+  .how p:last-child { margin: 0; }
+  @media (max-width: 760px) { .top, .bottom { grid-template-columns: 1fr; } .stats { grid-template-columns: repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Wi-Fi Motion Detector</h1>
+    <div class="src" id="src">Connecting…</div>
+  </header>
+  <div class="warn" id="simwarn" hidden><b>Demo mode: this is fake data.</b> It will not react to you moving, because this PC has no Wi-Fi and no Bluetooth beacon was found. Use the "Simulate a person walking" button, or set up your phone as a beacon (see README) and restart the app.</div>
+
+  <section class="top">
+    <div class="card status" id="status">
+      <div class="word"><span class="dot"></span><span id="word">Starting</span></div>
+      <div class="sub" id="sub">Waiting for data</div>
+      <div class="bar" id="calbar"><i id="calfill"></i></div>
+    </div>
+    <div class="card">
+      <div class="stats">
+        <div class="stat"><div class="k">Signal (RSSI)</div><div class="v" id="v-rssi">–<small>dBm</small></div></div>
+        <div class="stat"><div class="k">Motion score</div><div class="v" id="v-score">–<small>dB</small></div></div>
+        <div class="stat"><div class="k">Threshold</div><div class="v" id="v-thr">–<small>dB</small></div></div>
+        <div class="stat"><div class="k">Events</div><div class="v" id="v-events">0</div></div>
+      </div>
+      <div class="actions">
+        <button class="primary" id="walk" hidden>Simulate a person walking</button>
+        <button id="recal">Recalibrate</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card charts">
+    <div class="chart-h"><span>Received signal strength, last 60 s</span>
+      <span class="legend"><span><i style="background:var(--signal)"></i>RSSI</span><span><i style="background:rgba(229,83,75,.35)"></i>Motion detected</span><span id="lg-truth" hidden><i style="background:var(--truth)"></i>Actual movement (sim)</span></span></div>
+    <canvas id="c1" height="190"></canvas>
+    <div class="chart-h" style="margin-top:14px"><span>Motion score (signal jitter)</span>
+      <span class="legend"><span><i style="background:var(--score)"></i>Score</span><span><i style="background:var(--motion)"></i>Threshold</span></span></div>
+    <canvas id="c2" height="130"></canvas>
+  </section>
+
+  <section class="bottom">
+    <div class="card how">
+      <h2>How it works</h2>
+      <p>Wi-Fi signals bounce off walls, furniture and people before they reach the adapter. When someone moves, those reflections change, so the received signal strength starts to jump around.</p>
+      <p>The detector watches how much the signal varies over the last 1.5 seconds. During calibration it learns how much the signal varies in a still room, then reports motion when the variation clearly goes above that.</p>
+    </div>
+    <div class="card">
+      <h2>Motion events</h2>
+      <ul id="events"><li class="empty">None yet</li></ul>
+    </div>
+  </section>
+</main>
+
+<script>
+const WINDOW = 60;
+let since = 0, samples = [], st = null;
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+$("walk").onclick = () => fetch("/api/walk", { method: "POST" });
+$("recal").onclick = () => { fetch("/api/recalibrate", { method: "POST" }); };
+
+async function poll() {
+  try {
+    const r = await fetch("/api/state?since=" + since);
+    st = await r.json();
+    if (st.samples.length) {
+      samples.push(...st.samples);
+      since = st.samples[st.samples.length - 1].seq;
+      const tMin = samples[samples.length - 1].t - WINDOW - 2;
+      while (samples.length && samples[0].t < tMin) samples.shift();
+    }
+    render();
+  } catch (e) {
+    $("word").textContent = "Disconnected"; $("sub").textContent = "Is app.py still running?";
+  }
+  setTimeout(poll, 200);
+}
+
+function render() {
+  const sim = st.source === "simulated";
+  $("src").className = "src" + (sim ? " sim" : "");
+  $("src").innerHTML = `Source: <b>${st.label}</b> · ${st.rate} samples/s`;
+  $("walk").hidden = !sim;
+  $("simwarn").hidden = !sim;
+  $("lg-truth").hidden = !sim;
+
+  const s = $("status"), last = samples[samples.length - 1];
+  $("calbar").style.display = st.calibrating ? "" : "none";
+  $("calfill").style.width = (st.calibProgress * 100) + "%";
+  if (st.calibrating) {
+    s.className = "card status"; $("word").textContent = "Calibrating";
+    $("sub").textContent = "Keep the room still…";
+  } else if (st.motion) {
+    s.className = "card status motion"; $("word").textContent = "Motion";
+    $("sub").textContent = "Signal is fluctuating above the still-room level";
+  } else {
+    s.className = "card status still"; $("word").textContent = "Still";
+    $("sub").textContent = "No movement detected";
+  }
+  if (last) {
+    $("v-rssi").innerHTML = `${last.rssi.toFixed(0)}<small>dBm</small>`;
+    $("v-score").innerHTML = `${last.score.toFixed(2)}<small>dB</small>`;
+  }
+  $("v-thr").innerHTML = st.threshold == null ? "–<small>dB</small>" : `${st.threshold.toFixed(2)}<small>dB</small>`;
+  $("v-events").textContent = st.events.length;
+
+  $("events").innerHTML = st.events.length ? st.events.map(e =>
+    `<li><span>${e.clock}</span><span class="d">${e.end == null ? "in progress" : (e.end - e.start).toFixed(1) + " s"}</span></li>`
+  ).join("") : `<li class="empty">None yet</li>`;
+
+  drawCharts(sim);
+}
+
+function setup(cv) {
+  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.height / (cv._dpr || 1);
+  cv._h = cv._h || cv.height;
+  cv.width = w * dpr; cv.height = cv._h * dpr; cv.style.height = cv._h + "px"; cv._dpr = dpr;
+  const ctx = cv.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w, h: cv._h };
+}
+
+function drawCharts(sim) {
+  if (!samples.length) return;
+  const tEnd = samples[samples.length - 1].t, tStart = tEnd - WINDOW;
+  const pad = { l: 44, r: 8, t: 8, b: 20 };
+  const line = css("--line"), muted = css("--muted");
+
+  function frame(cv, yMin, yMax, unit) {
+    const { ctx, w, h } = setup(cv);
+    const X = t => pad.l + (t - tStart) / WINDOW * (w - pad.l - pad.r);
+    const Y = v => pad.t + (1 - (v - yMin) / (yMax - yMin)) * (h - pad.t - pad.b);
+    ctx.font = "11px system-ui, sans-serif"; ctx.fillStyle = muted; ctx.strokeStyle = line; ctx.lineWidth = 1;
+    for (let i = 0; i <= 3; i++) {
+      const v = yMin + (yMax - yMin) * i / 3, y = Math.round(Y(v)) + .5;
+      ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+      ctx.textAlign = "right"; ctx.fillText(v.toFixed(unit === "dBm" ? 0 : 1), pad.l - 6, y + 4);
+    }
+    ctx.textAlign = "center";
+    for (let s = 0; s <= WINDOW; s += 10) ctx.fillText(s === WINDOW ? "now" : `-${WINDOW - s}s`, X(tStart + s), h - 5);
+    return { ctx, w, h, X, Y };
+  }
+
+  function bands(g, key, color, y0, y1) {
+    g.ctx.fillStyle = color;
+    let start = null;
+    for (let i = 0; i <= samples.length; i++) {
+      const on = i < samples.length && samples[i][key];
+      if (on && start === null) start = samples[i].t;
+      if (!on && start !== null) {
+        const end = samples[i - 1].t;
+        const x0 = Math.max(g.X(start), pad.l), x1 = g.X(end);
+        g.ctx.fillRect(x0, y0, Math.max(2, x1 - x0), y1 - y0);
+        start = null;
+      }
+    }
+  }
+
+  function series(g, key, color) {
+    g.ctx.strokeStyle = color; g.ctx.lineWidth = 1.6; g.ctx.lineJoin = "round"; g.ctx.beginPath();
+    let first = true;
+    for (const s of samples) {
+      if (s.t < tStart) continue;
+      const x = g.X(s.t), y = g.Y(s[key]);
+      first ? g.ctx.moveTo(x, y) : g.ctx.lineTo(x, y); first = false;
+    }
+    g.ctx.stroke();
+  }
+
+  // RSSI chart
+  const vis = samples.filter(s => s.t >= tStart);
+  let lo = Math.min(...vis.map(s => s.rssi)), hi = Math.max(...vis.map(s => s.rssi));
+  const mid = (lo + hi) / 2, span = Math.max(12, hi - lo + 4);
+  const g1 = frame($("c1"), mid - span / 2, mid + span / 2, "dBm");
+  bands(g1, "motion", "rgba(229,83,75,.22)", pad.t, g1.h - pad.b);
+  if (sim) bands(g1, "truth", css("--truth"), g1.h - pad.b - 4, g1.h - pad.b);
+  series(g1, "rssi", css("--signal"));
+
+  // Score chart
+  const sMax = Math.max(3, ...vis.map(s => s.score), (st.threshold || 0) * 1.4);
+  const g2 = frame($("c2"), 0, sMax, "dB");
+  bands(g2, "motion", "rgba(229,83,75,.22)", pad.t, g2.h - pad.b);
+  if (st.threshold != null) {
+    const y = Math.round(g2.Y(st.threshold)) + .5;
+    g2.ctx.strokeStyle = css("--motion"); g2.ctx.setLineDash([5, 4]); g2.ctx.lineWidth = 1.2;
+    g2.ctx.beginPath(); g2.ctx.moveTo(pad.l, y); g2.ctx.lineTo(g2.w - pad.r, y); g2.ctx.stroke(); g2.ctx.setLineDash([]);
+  }
+  series(g2, "score", css("--score"));
+}
+
+poll();
+</script>
+</body>
+</html>
